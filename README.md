@@ -62,9 +62,9 @@ EM_PORTAL_URL=http://localhost:5000 npm run dev
 
 ### The easy way — automated builds (recommended)
 
-A GitHub Actions pipeline (`.github/workflows/release.yml`) builds the macOS,
-Windows, and Linux installers automatically, each on its own native machine
-(a signed macOS `.dmg` and a Windows `.exe` cannot be built from a Linux box).
+A GitHub Actions pipeline (`.github/workflows/release.yml`) builds the supported
+Windows installer on a Windows runner. Mac and Linux release jobs are deferred
+and do not run or block Windows releases.
 
 1. Use the admin Release Manager, or generate the **standalone export** below
    before copying source to its own GitHub repository. **Do not push the raw
@@ -74,13 +74,12 @@ Windows, and Linux installers automatically, each on its own native machine
    public npm URLs without changing dependency versions or integrity hashes.
 2. In that repo: **Actions → "Build desktop installers" → Run workflow**
    (or push a tag like `v1.0.1`).
-3. When it finishes, download the installers from the run's **Artifacts**
-   (`macos-installer`, `windows-installer`, `linux-installer`).
+3. When it finishes, download the installer from the run's **Artifacts**
+   (`windows-installer`).
 
-Mac signing and notarisation are **mandatory**. Missing credentials fail before
-dependency installation; no unsigned Mac installer is uploaded. Windows/Linux
-retain their previous behaviour. See [Mac replacement release](MAC_RELEASE.md)
-for the affected-release evidence, credential prerequisites and approval gates.
+Windows releases require no Apple credentials. Dormant Mac packaging safeguards
+remain intact: any future Mac support still requires signing and notarisation.
+See [Mac replacement release](MAC_RELEASE.md) for those deferred requirements.
 
 ### The manual way — build on your own machine
 
@@ -99,10 +98,7 @@ checkout/repository or native build machine. The export command itself never
 pushes commits, tags or releases. After export and installation:
 
 ```bash
-npm run build            # current platform
 npm run build:win        # Windows NSIS   (run on Windows)
-npm run build:mac        # macOS dmg + zip (run on a Mac)
-npm run build:linux      # AppImage       (run on Linux)
 ```
 
 ### Recovering the failed v1.0.10 dependency install
@@ -155,16 +151,15 @@ there is no published v1.0.10 installer release.
     tagged source. Repeatedly clicking Publish is not a repair and can spend
     further versions or race another request. After an uncertain result, inspect
     repository tags, commits and workflow status before authorizing a retry.
-3. Check **all three native jobs**, not just the workflow's overall status:
+3. Check the **Windows native job**, not just the workflow's overall status:
    validation, clean dependency install, renderer build, installer build and
-   upload must succeed on macOS, Windows and Linux.
-4. Verify the fresh GitHub Release actually contains the macOS DMG and updater
-   ZIP, Windows installer EXE, Linux AppImage, and the corresponding updater
-   metadata (`latest-mac.yml`, `latest.yml`, `latest-linux.yml`) plus any referenced
+   upload must succeed on Windows.
+4. Verify the fresh GitHub Release actually contains the Windows installer EXE
+   and the corresponding updater metadata (`latest.yml`) plus any referenced
    blockmaps. Workflow artifacts alone are not proof of release uploads. Check
    nonzero sizes and that metadata points to assets of this exact version.
 5. Download and launch the native installers and verify update discovery,
-   download, restart and reported version on each target platform.
+   download, restart and reported version on Windows.
 
 No tag, release or installer has been published as part of this repair.
 Linux-only dependency/renderer checks are **not** Mac/Windows installer or

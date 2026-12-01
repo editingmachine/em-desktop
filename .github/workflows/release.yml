@@ -1,14 +1,11 @@
-# Builds the Editing Machine Sync desktop installers for macOS, Windows, and
-# Linux. Each installer is built on its own native runner (electron-builder
-# cannot cross-build a signed macOS .dmg or a Windows .exe from Linux), then
-# uploaded as a downloadable artifact on the workflow run.
+# Builds the supported Windows desktop installer on its native runner.
+# Mac and Linux release jobs are deferred; they must not block Windows releases.
 #
 # Trigger it two ways:
 #   - Manually:  Actions tab -> "Build desktop installers" -> Run workflow.
 #   - On a tag:  push a tag like `v1.0.1` and the installers build automatically.
 #
-# Mac distribution always requires Developer ID signing and Apple notarisation.
-# Windows/Linux retain their existing packaging and publication behaviour.
+# Any future Mac distribution still requires signing and notarisation.
 name: Build desktop installers
 
 on:
@@ -25,15 +22,7 @@ permissions:
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            artifact: windows-installer
-          - os: ubuntu-latest
-            artifact: linux-installer
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -54,15 +43,14 @@ jobs:
       # built-in auto-updater has a feed to check. On a manual run -> just build
       # test installers (no release).
       - name: Build installer
-        run: npx electron-builder --publish ${{ startsWith(github.ref, 'refs/tags/') && 'always' || 'never' }}
+        run: npx electron-builder --win --publish ${{ startsWith(github.ref, 'refs/tags/') && 'always' || 'never' }}
         env:
           # GitHub-provided token — lets electron-builder publish the release feed.
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Point the auto-update feed at THIS repository automatically.
           GH_OWNER: ${{ github.repository_owner }}
           GH_REPO: ${{ github.event.repository.name }}
-          # Preserve the existing Windows/Linux signing policy. Mac uses the
-          # separate mandatory-signing job below.
+          # Preserve the existing Windows signing policy.
           CSC_IDENTITY_AUTO_DISCOVERY: false
           # Optional Windows signing remains unchanged.
           # CSC_LINK: ${{ secrets.CSC_LINK }}
@@ -71,68 +59,8 @@ jobs:
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
+          name: windows-installer
           # Installer files only — skip the unpacked app dirs and blockmaps.
           path: |
-            build/*.dmg
-            build/*.zip
             build/*.exe
-            build/*.AppImage
-          if-no-files-found: warn
-
-  mac:
-    runs-on: macos-latest
-    concurrency:
-      group: mac-release-${{ github.ref }}
-      cancel-in-progress: false
-    env:
-      GH_OWNER: ${{ github.repository_owner }}
-      GH_REPO: ${{ github.event.repository.name }}
-      CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
-      CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      CSC_IDENTITY_AUTO_DISCOVERY: "true"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Validate standalone release inputs
-        run: npm run verify:release-inputs
-      - name: Require Mac signing credentials before installing
-        run: node scripts/mac-release-preflight.cjs
-      - name: Install dependencies
-        run: npm ci
-      - name: Build renderer
-        run: npm run build:renderer
-      - name: Build signed and notarised Mac installers without publishing
-        run: npx electron-builder --mac --arm64 --publish never
-      - name: Validate packaged runtime, notarise disk image and assess Gatekeeper
-        run: node scripts/verify-mac-release.cjs
-      - name: Upload verified Mac candidate and evidence
-        uses: actions/upload-artifact@v4
-        with:
-          name: macos-installer
-          path: |
-            build/*.dmg
-            build/*.zip
-            build/*.zip.blockmap
-            build/latest-mac.yml
-            build/mac-release-validation.json
-            build/SHA256SUMS-mac.txt
           if-no-files-found: error
-      # The owner's new version tag authorises distribution. Manual runs only
-      # prepare a candidate. Never use --clobber or electron-builder publishing:
-      # either would allow uploads before the final artifact checks finish.
-      - name: Publish verified Mac assets on an owner-authorised new tag
-        if: startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
-        run: |
-          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME"
-          fi
-          gh release upload "$GITHUB_REF_NAME" build/*.dmg build/*.zip build/*.zip.blockmap build/latest-mac.yml build/mac-release-validation.json build/SHA256SUMS-mac.txt

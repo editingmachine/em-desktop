@@ -111,10 +111,18 @@ function validateReleaseInputs(files) {
   }
   for (const name of ['mac-release-preflight.cjs', 'verify-mac-release.cjs']) {
     text(`scripts/${name}`);
-    if (!workflow.includes(`node scripts/${name}`)) fail(`native Mac workflow must run ${name}`);
   }
-  if (!workflow.includes('electron-builder --mac --arm64 --publish never') ||
-      workflow.includes('--clobber')) fail('Mac artifacts must be verified before non-overwriting publication');
+  // The supported release path is Windows-only. Retain the dormant Mac safety
+  // files above, but never require Apple credentials or a Mac runner for Windows.
+  const jobs = workflow.split(/^jobs:\s*$/m)[1] ?? '';
+  const jobNames = jobs.match(/^  [\w-]+:\s*$/gm) ?? [];
+  const runners = workflow.match(/^\s*runs-on:.*$/gm) ?? [];
+  if (jobNames.length !== 1 || jobNames[0].trim() !== 'build:' ||
+      runners.length !== 1 || runners[0].trim() !== 'runs-on: windows-latest' ||
+      !workflow.includes('electron-builder --win --publish') ||
+      /macos-latest|ubuntu-latest|secrets\.(?:MAC_|APPLE_)|electron-builder --(?:mac|linux)\b/.test(workflow)) {
+    fail('release workflow must build Windows only');
+  }
   const entitlements = text('build/entitlements.mac.plist');
   if (!entitlements.includes('com.apple.security.cs.allow-jit') ||
       entitlements.includes('com.apple.security.get-task-allow')) {

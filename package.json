@@ -1,6 +1,6 @@
 {
   "name": "em-desktop",
-  "version": "1.0.13",
+  "version": "1.0.14",
   "description": "Editing Machine desktop shell — portal window + background file-sync daemon",
   "author": "Editing Machine",
   "main": "src/main/index.js",
@@ -33,7 +33,7 @@
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "typescript": "^5.4.0",
-    "vite": "^6.4.3"
+    "vite": "^6.4.6"
   },
   "engines": {
     "node": ">=22.22.0"
@@ -45,7 +45,7 @@
     "nanoid@^3": "^3.3.18",
     "undici@^6": "^6.29.1",
     "glob@<9": "$glob",
-    "glob@>=9": "^14.0.3",
+    "glob@>=9": "^14.0.7",
     "minimatch@<9": "$minimatch",
     "minimatch@>=9": "^11.0.4",
     "follow-redirects": "^1.16.2",
@@ -54,7 +54,7 @@
     "brace-expansion@^1": "^1.1.21",
     "brace-expansion@^2": "^2.1.7",
     "brace-expansion@>=4": "^5.0.12",
-    "fast-uri": "^3.1.8",
+    "fast-uri": "^3.1.9",
     "js-yaml@^4": "^4.3.2",
     "source-map-js": "^1.2.2",
     "shell-quote": "^1.11.0",
