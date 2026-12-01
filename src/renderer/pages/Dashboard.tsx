@@ -112,6 +112,7 @@ export function Dashboard({
       </div>
 
       <ProjectBreakdown status={status} progress={progress} />
+      <DownloadAcknowledgements status={status} />
       <div style={{ ...card, borderColor: proxyFirst?.enabled ? "#2563eb" : "#3a2a1c" }} aria-label="Proxy-first upload status">
         <div style={{ fontSize: 12, opacity: 0.6, marginBottom: 5 }}>Editing preparation</div>
         <strong style={{ fontSize: 13 }}>{proxyFirst?.enabled ? "Proxy-first pilot enabled" : "Original-first upload mode"}</strong>
@@ -123,6 +124,31 @@ export function Dashboard({
       </div>
       <ProjectLifecycleActivity status={status} />
     </div>
+  );
+}
+
+export function DownloadAcknowledgements({ status }: { status: SyncStatus | null }) {
+  const pending = status?.completionAcknowledgements || [];
+  if (!pending.length) return null;
+  return (
+    <section style={card} aria-label="Saved download acknowledgements">
+      <strong style={{ fontSize: 13 }}>Files saved locally</strong>
+      <div style={{ fontSize: 12, marginTop: 5 }}>
+        {pending.length} server acknowledgement{pending.length === 1 ? "" : "s"} pending.
+        {" "}These are separate from downloads still needed.
+      </div>
+      <div style={{ fontSize: 11, opacity: 0.65, marginTop: 5 }}>
+        Retrying automatically during sync. Saved files will not be downloaded again for this check.
+      </div>
+      <details style={{ fontSize: 11, marginTop: 8 }}>
+        <summary>Details</summary>
+        {pending.map(entry => (
+          <div key={entry.relativePath} style={{ marginTop: 5, overflowWrap: "anywhere" }}>
+            {entry.relativePath}: {entry.error || "Waiting for server confirmation"}
+          </div>
+        ))}
+      </details>
+    </section>
   );
 }
 

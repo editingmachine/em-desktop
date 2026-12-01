@@ -7,6 +7,9 @@ directories:
   output: build
   buildResources: assets
 
+# Also protects local/manual builds, not only GitHub Actions.
+afterPack: scripts/mac-release-preflight.cjs
+
 # Ship the daemon + main + preload (JS), the shared helpers, and the built renderer (Vite → src/renderer/dist).
 # src/shared holds modules required at runtime by the main process (e.g. ../shared/sync-state
 # from src/main/index.js). Omitting it ships an app.asar that crashes on launch with
@@ -68,6 +71,10 @@ mac:
   icon: assets/icon.icns
   category: public.app-category.productivity
   hardenedRuntime: true
+  forceCodeSigning: true
+  notarize: true
+  artifactName: Editing-Machine-Sync-${version}-${arch}.${ext}
+  # Assessment happens AFTER notarisation/stapling in verify-mac-release.cjs.
   gatekeeperAssess: false
   # Notarization (set env before building):
   #   APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID
@@ -76,6 +83,7 @@ mac:
 
 dmg:
   title: Editing Machine Sync
+  sign: true
 
 linux:
   target:

@@ -76,6 +76,7 @@ class SyncEngine extends EventEmitter {
     // per-asset map above only coalesces trigger↔trigger, this covers
     // sweep↔trigger too.
     this._fileDownloadInflight = new Map();
+    this._completionInflight = new Map();
     // Task #2164 — Dropbox-grade download reliability. A single per-file
     // attempt with no integrity check let a transient blip (network drop, 5xx,
     // expired-link 403) or a half-written/corrupt file sit pending until the
@@ -161,6 +162,11 @@ class SyncEngine extends EventEmitter {
       currentProject: activeProject,
       filesSynced: this.filesSynced,
       filesPending: this.filesPending,
+      // Saved bytes and server acknowledgements are independent. Never count
+      // these as missing files or claim that an acknowledgement is a receipt.
+      completionAcknowledgements: Object.entries(this.token ? this._completionEntries() : {}).map(([relativePath, entry]) => ({
+        relativePath, state: "pending", error: entry.error || null,
+      })),
       projects,
       projectSync: this.projectSync.snapshot(),
       user: this.user ? { email: this.user.email, name: this.user.name } : null,
@@ -197,6 +203,7 @@ class SyncEngine extends EventEmitter {
     this.projectBreakdown = Array.from(byProject.values()).sort((a, b) =>
       a.projectName.localeCompare(b.projectName),
     );
+    this.filesPending = this.projectBreakdown.reduce((sum, project) => sum + project.pendingFiles, 0);
   }
 
   async restoreSession() {
@@ -443,7 +450,7 @@ class SyncEngine extends EventEmitter {
       for (const file of files) {
         if (this.paused || this.cancelled) break;
         const dest = path.join(this.config.getSyncFolder(), file.relativePath || file.name);
-        if (this._isFileLocal(dest, file.size)) continue;
+        if (this._isFileLocal(dest, file.size) && !this._completionEntries()[file.relativePath || file.name]) continue;
 
         this.currentFile = file.name;
         // Task #1938 — remember which project this in-flight file belongs to so
@@ -453,8 +460,7 @@ class SyncEngine extends EventEmitter {
 
         const fileBytes = Number(file.size) || 0;
         // Per-file isolation: one file's failure must not abort the sweep.
-        // Without this try/catch a single non-200 download (or a failed
-        // `.../complete` POST) rejected out of the for-loop, jumped to the
+        // Without this try/catch a single non-200 download rejected out of the for-loop, jumped to the
         // outer catch, and left EVERY file after it permanently pending —
         // the sync would wedge behind the first bad file forever. We now log
         // the failure, leave that one file pending (honest count), and keep
@@ -598,7 +604,7 @@ class SyncEngine extends EventEmitter {
       // Task #1938 — refresh the breakdown so a triggered asset's files also
       // move pending → local in the window, not just sweep downloads.
       this._recomputeProjectBreakdown();
-      if (downloaded > 0) this.emitStatus();
+      this.emitStatus();
       return { downloaded };
     } catch (err) {
       this.emit("error", err);
@@ -657,8 +663,78 @@ class SyncEngine extends EventEmitter {
   //                               already fetching this exact file; we joined it
   //   { status: "no-url" }      — server returned no presigned URL
   // Honours pause/cancel via the underlying `_download`.
+  _completionKey() {
+    const scope = JSON.stringify([this.apiBase, this.user?.id ?? null, path.resolve(this.config.getSyncFolder())]);
+    return `downloadCompletions-${require("crypto").createHash("sha256").update(scope).digest("hex")}`;
+  }
+
+  _completionEntries(key = this._completionKey()) {
+    return this.config.config.get(key) || {};
+  }
+
+  _setCompletion(key, relative, entry) {
+    const entries = { ...this._completionEntries(key) };
+    if (entry) entries[relative] = entry;
+    else delete entries[relative];
+    this.config.config.set(key, entries);
+  }
+
+  _completionIdentity(file) {
+    return JSON.stringify([file.id, file.projectId, file.clientId, file.generation,
+      file.downloadPath, file.sha256]);
+  }
+
+  // Retry only a saved acknowledgement for these exact committed bytes. The
+  // queue is account/root-scoped, durable across restarts, and grants no local
+  // ownership, recoverability or deletion authority.
+  async _acknowledgeCommittedDownload(file, dest, checkTransfer, newlyDownloaded = false, key = this._completionKey()) {
+    const relative = file.relativePath || file.name;
+    if (newlyDownloaded) {
+      const bytes = require("./project-sync").fingerprint(dest);
+      this._setCompletion(key, relative, { ...bytes, remote: file });
+    }
+    const pending = this._completionEntries(key)[relative];
+    if (!pending) return {};
+    const flightKey = `${key}:${relative}`;
+    if (this._completionInflight.has(flightKey)) return this._completionInflight.get(flightKey);
+    const promise = (async () => {
+      try {
+        checkTransfer();
+        if (!this.isLocalPathAvailable(dest) || this.projectSync.deletedDownloads.deleted(file))
+          throw new Error("Completion pending: local path is fenced or cloud-deleted");
+        const bytes = require("./project-sync").fingerprint(dest);
+        if (bytes.sha256 !== pending.sha256 || bytes.size !== pending.size)
+          throw new Error("Completion pending: saved local bytes changed");
+        if (this._completionIdentity(pending.remote) !== this._completionIdentity(file))
+          throw new Error("Completion pending: source identity changed");
+        if (file.generation) {
+          const source = await this._json("GET", `/api/sync/download/${file.id}/identity`, null);
+          checkTransfer();
+          if (source.generation !== file.generation)
+            throw new Error("Completion pending: source generation changed");
+        }
+        const response = await this._json("POST", `/api/sync/download/${file.id}/complete`, {
+          ...(file.projectId ? { projectId: file.projectId } : {}),
+          ...(file.generation ? { generation: file.generation } : {}),
+        });
+        checkTransfer();
+        if (response?.success !== true) throw new Error("Completion acknowledgement was not confirmed");
+        this._setCompletion(key, relative, null);
+        return { acknowledgement: "confirmed" };
+      } catch (error) {
+        this._setCompletion(key, relative, { ...pending, error: error.message || String(error) });
+        console.warn(`[SYNC] File saved; completion acknowledgement pending for "${file.name}": ${error.message}`);
+        return { acknowledgement: "pending", acknowledgementError: error.message || String(error) };
+      }
+    })();
+    this._completionInflight.set(flightKey, promise);
+    try { return await promise; }
+    finally { this._completionInflight.delete(flightKey); }
+  }
+
   async _downloadFileTracked(file, onProgress) {
     if (this.projectSync.deletedDownloads.deleted(file)) return { status: "cloud-deleted" };
+    const completionKey = this._completionKey();
     const transferScope = { token: this.token, user: this.user?.id,
       root: this.config.getSyncFolder(), selected: JSON.stringify(this.config.config.get("selectedClients") || []) };
     const checkTransfer = () => {
@@ -676,10 +752,11 @@ class SyncEngine extends EventEmitter {
       const known = this.projectSync.data.downloads[file.relativePath || file.name];
       const { fingerprint } = require("./project-sync");
       if (!known || known.sha256 !== fingerprint(dest).sha256)
-        return { status: "present", dest }; // preserve operator edits/unclaimed bytes
+        return { status: "present", dest,
+          ...await this._acknowledgeCommittedDownload(file, dest, checkTransfer) }; // preserve operator edits/unclaimed bytes
     }
     if (this._isFileLocal(dest, file.size)) {
-      return { status: "present", dest };
+      return { status: "present", dest, ...await this._acknowledgeCommittedDownload(file, dest, checkTransfer) };
     }
     // Single-flight: if this exact destination is already downloading (from the
     // periodic sweep OR a prior trigger), join that download instead of racing
@@ -752,7 +829,6 @@ class SyncEngine extends EventEmitter {
             checkTransfer();
             if (source.generation !== file.generation) throw new Error("Download cancelled: source generation changed");
           }
-          await this._json("POST", `/api/sync/download/${file.id}/complete`, {});
           return { status: "downloaded", dest };
         } catch (err) {
           lastErr = err;
@@ -784,7 +860,12 @@ class SyncEngine extends EventEmitter {
         }
       }
       throw lastErr;
-    })();
+    })().then(async (result) => {
+      if (result.status !== "downloaded" || !fs.existsSync(dest)) return result;
+      // Deliberately outside the transfer retry loop: a failed POST must never
+      // fetch a new URL, overwrite committed bytes or increment download errors.
+      return { ...result, ...await this._acknowledgeCommittedDownload(file, dest, checkTransfer, true, completionKey) };
+    });
     this._fileDownloadInflight.set(dest, p);
     try {
       return await p;

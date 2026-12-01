@@ -7,11 +7,8 @@
 #   - Manually:  Actions tab -> "Build desktop installers" -> Run workflow.
 #   - On a tag:  push a tag like `v1.0.1` and the installers build automatically.
 #
-# Code-signing is OPTIONAL and picked up from repo Secrets when present. Without
-# them the installers still build and run, but show a first-open security warning:
-#   - Windows: secrets CSC_LINK (base64 .pfx) + CSC_KEY_PASSWORD
-#   - macOS:   secrets APPLE_ID + APPLE_APP_SPECIFIC_PASSWORD + APPLE_TEAM_ID,
-#              plus CSC_LINK (base64 .p12) + CSC_KEY_PASSWORD
+# Mac distribution always requires Developer ID signing and Apple notarisation.
+# Windows/Linux retain their existing packaging and publication behaviour.
 name: Build desktop installers
 
 on:
@@ -32,8 +29,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
-            artifact: macos-installer
           - os: windows-latest
             artifact: windows-installer
           - os: ubuntu-latest
@@ -66,22 +61,12 @@ jobs:
           # Point the auto-update feed at THIS repository automatically.
           GH_OWNER: ${{ github.repository_owner }}
           GH_REPO: ${{ github.event.repository.name }}
-          # Unsigned builds: stop macOS from trying to auto-sign with a random
-          # keychain identity. The installers still work; first open shows a
-          # one-time "unknown publisher" prompt.
+          # Preserve the existing Windows/Linux signing policy. Mac uses the
+          # separate mandatory-signing job below.
           CSC_IDENTITY_AUTO_DISCOVERY: false
-          # --- Code signing (OPTIONAL) -------------------------------------
-          # When you're ready to remove the first-open warning, add the matching
-          # repo Secrets and uncomment the lines below. Leaving them commented
-          # avoids handing electron-builder empty values (which breaks the build).
-          #   Windows: CSC_LINK (base64 .pfx) + CSC_KEY_PASSWORD
-          #   macOS:   CSC_LINK (base64 .p12) + CSC_KEY_PASSWORD,
-          #            plus APPLE_ID + APPLE_APP_SPECIFIC_PASSWORD + APPLE_TEAM_ID
+          # Optional Windows signing remains unchanged.
           # CSC_LINK: ${{ secrets.CSC_LINK }}
           # CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          # APPLE_ID: ${{ secrets.APPLE_ID }}
-          # APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          # APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
 
       - name: Upload installer
         uses: actions/upload-artifact@v4
@@ -94,3 +79,60 @@ jobs:
             build/*.exe
             build/*.AppImage
           if-no-files-found: warn
+
+  mac:
+    runs-on: macos-latest
+    concurrency:
+      group: mac-release-${{ github.ref }}
+      cancel-in-progress: false
+    env:
+      GH_OWNER: ${{ github.repository_owner }}
+      GH_REPO: ${{ github.event.repository.name }}
+      CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      CSC_IDENTITY_AUTO_DISCOVERY: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate standalone release inputs
+        run: npm run verify:release-inputs
+      - name: Require Mac signing credentials before installing
+        run: node scripts/mac-release-preflight.cjs
+      - name: Install dependencies
+        run: npm ci
+      - name: Build renderer
+        run: npm run build:renderer
+      - name: Build signed and notarised Mac installers without publishing
+        run: npx electron-builder --mac --arm64 --publish never
+      - name: Validate packaged runtime, notarise disk image and assess Gatekeeper
+        run: node scripts/verify-mac-release.cjs
+      - name: Upload verified Mac candidate and evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-installer
+          path: |
+            build/*.dmg
+            build/*.zip
+            build/*.zip.blockmap
+            build/latest-mac.yml
+            build/mac-release-validation.json
+            build/SHA256SUMS-mac.txt
+          if-no-files-found: error
+      # The owner's new version tag authorises distribution. Manual runs only
+      # prepare a candidate. Never use --clobber or electron-builder publishing:
+      # either would allow uploads before the final artifact checks finish.
+      - name: Publish verified Mac assets on an owner-authorised new tag
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME"
+          fi
+          gh release upload "$GITHUB_REF_NAME" build/*.dmg build/*.zip build/*.zip.blockmap build/latest-mac.yml build/mac-release-validation.json build/SHA256SUMS-mac.txt

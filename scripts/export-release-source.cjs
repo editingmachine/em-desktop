@@ -4,10 +4,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { validateReleaseInputs } = require('./validate-release-inputs.cjs');
 
-const INCLUDE_DIRS = ['src', 'assets', 'build', 'scripts', '.github', 'vendor'];
+// build/ is output as well as the legacy location of the entitlements source.
+// Never export old installers, unpacked apps or stale validation reports.
+const INCLUDE_DIRS = ['src', 'assets', 'scripts', '.github', 'vendor'];
 const INCLUDE_FILES = [
   'package.json', 'package-lock.json', 'electron-builder.yml', 'tsconfig.json',
-  'vite.config.ts', 'README.md', '.gitignore',
+  'vite.config.ts', 'README.md', 'MAC_RELEASE.md', '.gitignore',
+  'build/entitlements.mac.plist',
 ];
 const EXCLUDE_DIR_NAMES = new Set(['node_modules', 'dist', '.git']);
 

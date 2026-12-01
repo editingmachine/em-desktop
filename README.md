@@ -77,8 +77,10 @@ Windows, and Linux installers automatically, each on its own native machine
 3. When it finishes, download the installers from the run's **Artifacts**
    (`macos-installer`, `windows-installer`, `linux-installer`).
 
-Code-signing is optional and switched on by adding repo **Secrets** (see below).
-Without signing the installers still work but show a first-open security warning.
+Mac signing and notarisation are **mandatory**. Missing credentials fail before
+dependency installation; no unsigned Mac installer is uploaded. Windows/Linux
+retain their previous behaviour. See [Mac replacement release](MAC_RELEASE.md)
+for the affected-release evidence, credential prerequisites and approval gates.
 
 ### The manual way — build on your own machine
 
@@ -208,8 +210,12 @@ preview/publish version selection with no-mutation preflight.
 committed:
 
 - **Windows:** `CSC_LINK` (path to `.pfx`) + `CSC_KEY_PASSWORD`.
-- **macOS:** `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`
-  (hardened runtime + entitlements are already configured).
+- **macOS:** a Developer ID Application `.p12` **including its private key** and
+  export password, plus `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`.
+  GitHub Actions uses separate `MAC_CSC_LINK` / `MAC_CSC_KEY_PASSWORD` repository
+  secrets, mapped to electron-builder's `CSC_LINK` / `CSC_KEY_PASSWORD`. Local
+  Mac builds use the latter names. Never commit or send these values in chat.
+  See [Mac replacement release](MAC_RELEASE.md) before building or publishing.
 
 ### Auto-update
 

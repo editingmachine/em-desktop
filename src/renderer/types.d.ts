@@ -87,6 +87,7 @@ export interface SyncStatus {
   currentProject: string | null;
   filesSynced: number;
   filesPending: number;
+  completionAcknowledgements?: Array<{ relativePath: string; state: "pending"; error: string | null }>;
   projects: ProjectSyncBreakdown[];
   projectSync?: ProjectSyncActivity;
   user: { email: string; name?: string } | null;

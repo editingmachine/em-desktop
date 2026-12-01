@@ -96,6 +96,30 @@ function validateReleaseInputs(files) {
   for (const rel of localPaths) {
     if (!lockedArchives.has(rel)) fail(`${rel} has no integrity-pinned lock entry`);
   }
+  // Source validation is shared with the owner-only publisher, BEFORE any
+  // GitHub writes. Credential values are checked only on the native Mac host.
+  const text = name => {
+    if (!bytes.has(name)) fail(`missing ${name}`);
+    return bytes.get(name).toString('utf8');
+  };
+  const config = text('electron-builder.yml');
+  const workflow = text('.github/workflows/release.yml').split('\n')
+    .filter(line => !line.trimStart().startsWith('#')).join('\n');
+  for (const required of ['forceCodeSigning: true', 'notarize: true',
+    'hardenedRuntime: true', 'afterPack: scripts/mac-release-preflight.cjs']) {
+    if (!config.split('\n').some(line => line.trim() === required)) fail(`Mac safety requirement missing: ${required}`);
+  }
+  for (const name of ['mac-release-preflight.cjs', 'verify-mac-release.cjs']) {
+    text(`scripts/${name}`);
+    if (!workflow.includes(`node scripts/${name}`)) fail(`native Mac workflow must run ${name}`);
+  }
+  if (!workflow.includes('electron-builder --mac --arm64 --publish never') ||
+      workflow.includes('--clobber')) fail('Mac artifacts must be verified before non-overwriting publication');
+  const entitlements = text('build/entitlements.mac.plist');
+  if (!entitlements.includes('com.apple.security.cs.allow-jit') ||
+      entitlements.includes('com.apple.security.get-task-allow')) {
+    fail('Mac production entitlements must allow Electron JIT without enabling debugging');
+  }
 }
 
 module.exports = { validateReleaseInputs };
